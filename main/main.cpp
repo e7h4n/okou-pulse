@@ -238,6 +238,8 @@ void status_and_button_task(void *) {
             std::free(msg);
         }
 
+        if (!power_off_requested) okou::bsp::poll_orientation();
+
         // Every 1s update status bar (Wi-Fi, battery, clock, reset countdowns)
         if (++sec_acc >= 10) {
             sec_acc = 0;
