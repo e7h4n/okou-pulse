@@ -11,6 +11,7 @@ constexpr int LCD_LANDSCAPE_W = 640;
 constexpr int LCD_LANDSCAPE_H = 172;
 
 bool init(bool flip_180);
+void poll_orientation();
 void set_flip_180(bool flip);
 void set_backlight(uint8_t percent);
 

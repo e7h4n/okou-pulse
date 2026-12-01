@@ -6,6 +6,7 @@
 //   - LEDC active-low backlight PWM on GPIO42
 //   - Battery ADC on GPIO4 (ADC1_CH3, 1/3 divider)
 #include "display_bsp.hpp"
+#include "desk_orientation.hpp"
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -87,6 +88,41 @@ adc_cali_handle_t g_adc_cali = nullptr;
 bool g_adc_calibrated = false;
 
 std::atomic_bool g_flip_180{false};
+bool g_manual_flip = false;
+bool g_gravity_flip = false;
+i2c_master_dev_handle_t g_imu = nullptr;
+
+void init_orientation_sensor() {
+    // Waveshare V2 03_I2C_QMI8658: address 0x6B on the GPIO47/48 system bus.
+    i2c_device_config_t cfg = {};
+    cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    cfg.device_address = 0x6B;
+    cfg.scl_speed_hz = 400000;
+    if (i2c_master_bus_add_device(g_i2c_sys, &cfg, &g_imu) != ESP_OK) return;
+    const uint8_t who_am_i = 0x00;
+    uint8_t id = 0;
+    const uint8_t setup[][2] = {
+        {0x08, 0x00}, // CTRL7: disable sensors before configuring
+        {0x02, 0x40}, // CTRL1: increment register address for burst reads
+        {0x03, 0x08}, // CTRL2: +/-2 g, 31.25 Hz
+        {0x08, 0x01}, // CTRL7: enable accelerometer only
+    };
+    bool ready = i2c_master_transmit_receive(g_imu, &who_am_i, 1, &id, 1, 20) == ESP_OK && id == 0x05;
+    for (const auto &pair : setup) {
+        if (!ready) break;
+        ready = i2c_master_transmit(g_imu, pair, sizeof(pair), 20) == ESP_OK;
+    }
+    if (!ready) {
+        i2c_master_bus_rm_device(g_imu);
+        g_imu = nullptr;
+        ESP_LOGW(TAG, "Gravity rotation unavailable; manual flip active");
+    }
+}
+
+void apply_orientation_locked() {
+    const bool flip = g_manual_flip != g_gravity_flip;
+    if (g_flip_180.exchange(flip) != flip) lv_obj_invalidate(lv_scr_act());
+}
 
 bool IRAM_ATTR on_color_trans_done(esp_lcd_panel_io_handle_t,
                                    esp_lcd_panel_io_event_data_t *, void *) {
@@ -292,12 +328,14 @@ int lipo_voltage_to_percent(float v) {
 } // namespace
 
 bool init(bool flip_180) {
+    g_manual_flip = flip_180;
     g_flip_180.store(flip_180, std::memory_order_relaxed);
     g_flush_sem = xSemaphoreCreateBinary();
     g_lvgl_mux = xSemaphoreCreateRecursiveMutex();
 
     init_backlight_pwm();
     init_i2c_and_exio();
+    init_orientation_sensor();
     init_adc_and_button();
 
     spi_bus_config_t buscfg = {};
@@ -388,9 +426,28 @@ bool init(bool flip_180) {
 }
 
 void set_flip_180(bool flip) {
-    g_flip_180.store(flip, std::memory_order_relaxed);
-    if (lvgl_lock(100)) {
-        lv_obj_invalidate(lv_scr_act());
+    if (lvgl_lock(-1)) {
+        g_manual_flip = flip;
+        apply_orientation_locked();
+        lvgl_unlock();
+    }
+}
+
+void poll_orientation() {
+    if (!g_imu) return;
+    static DeskOrientation orientation;
+    const uint8_t first_axis = 0x35; // AX_L through AZ_H
+    uint8_t raw[6];
+    if (i2c_master_transmit_receive(g_imu, &first_axis, 1, raw, sizeof(raw), 15) != ESP_OK) {
+        orientation.interrupt();
+        return;
+    }
+    const auto axis = [&raw](int offset) {
+        return static_cast<int16_t>(raw[offset] | (raw[offset + 1] << 8));
+    };
+    if (orientation.sample(axis(0), axis(2), axis(4)) && lvgl_lock(-1)) {
+        g_gravity_flip = orientation.flipped();
+        apply_orientation_locked();
         lvgl_unlock();
     }
 }
