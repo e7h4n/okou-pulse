@@ -19,7 +19,7 @@
 #endif
 
 #ifndef OKOU_APP_VERSION_STR
-#define OKOU_APP_VERSION_STR "0.1.8"
+#define OKOU_APP_VERSION_STR "0.1.9"
 #endif
 
 namespace okou {
@@ -127,7 +127,6 @@ enum class ScreenMode {
     booting,
     login,
     dashboard,
-    detail,
     error_view
 };
 

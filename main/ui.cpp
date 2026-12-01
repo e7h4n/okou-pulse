@@ -119,14 +119,6 @@ const lv_img_dsc_t *provider_logo(ProviderKind kind) {
     }
 }
 
-const char *provider_name(ProviderKind kind) {
-    switch (kind) {
-        case ProviderKind::claude: return "Claude";
-        case ProviderKind::codex:  return "Codex";
-        case ProviderKind::gemini: return "Gemini";
-        default:                   return "Okou";
-    }
-}
 
 lv_obj_t *make_clean_box(lv_obj_t *parent, lv_coord_t w, lv_coord_t h) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -347,8 +339,6 @@ void PulseUI::set_dual_ring(bool dual) {
     dual_ring_ = dual;
     if (mode_ == ScreenMode::dashboard)
         render_dashboard();
-    else if (mode_ == ScreenMode::detail && detail_index_ < subs_.size())
-        render_detail(detail_index_);
 }
 
 void PulseUI::update_system(const SystemStatus &status) {
@@ -575,11 +565,7 @@ void PulseUI::show_error(const std::string &title, const std::string &detail) {
 
 void PulseUI::show_subscriptions(const std::vector<SubscriptionInfo> &subs) {
     subs_ = subs;
-    if (mode_ == ScreenMode::detail && detail_index_ < subs_.size()) {
-        render_detail(detail_index_);
-    } else {
-        render_dashboard();
-    }
+    render_dashboard();
 }
 
 void PulseUI::render_dashboard() {
@@ -608,10 +594,9 @@ void PulseUI::render_dashboard() {
 
     const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
 
-    for (std::size_t i = 0; i < subs_.size(); ++i) {
-        const auto &sub = subs_[i];
+    for (const auto &sub : subs_) {
         lv_obj_t *tile = make_clean_box(carousel_, 118, 134);
-        lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(tile, 14, 0);
 
         // Dark translucent scrim behind ring so Matrix rain stays legible without visual noise
@@ -752,21 +737,6 @@ void PulseUI::render_dashboard() {
         lv_obj_set_pos(reset_lbl, 17, 108);
         lv_obj_clear_flag(reset_lbl, LV_OBJ_FLAG_CLICKABLE);
         reset_labels_.push_back(reset_lbl);
-
-        // Tap ring -> Detail View
-        lv_obj_set_user_data(tile, reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
-        lv_obj_add_event_cb(
-            tile,
-            [](lv_event_t *e) {
-                auto *self = static_cast<PulseUI *>(lv_event_get_user_data(e));
-                auto *target = lv_event_get_target(e);
-                const auto idx = static_cast<std::size_t>(
-                    reinterpret_cast<uintptr_t>(lv_obj_get_user_data(target)));
-                if (idx < self->subs_.size()) {
-                    self->render_detail(idx);
-                }
-            },
-            LV_EVENT_SHORT_CLICKED, this);
     }
 
     if (overflow) {
@@ -807,112 +777,6 @@ void PulseUI::update_scroll_thumb() {
     const int x = (sx * (72 - thumb_w)) / total_extra;
     lv_obj_set_width(scroll_thumb_, thumb_w);
     lv_obj_set_x(scroll_thumb_, std::clamp(x, 0, 72 - thumb_w));
-}
-
-void PulseUI::render_detail(std::size_t index) {
-    if (index >= subs_.size())
-        return;
-    detail_index_ = index;
-    mode_ = ScreenMode::detail;
-    clear_content();
-
-    const auto &sub = subs_[index];
-    const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
-
-    lv_obj_t *panel = make_clean_box(content_layer_, W, BODY_H);
-    lv_obj_set_style_bg_color(panel, lv_color_hex(0x020A06), 0);
-    lv_obj_set_style_bg_opa(panel, 218, 0);
-
-    // Left: Official brand logo + active ring badge
-    lv_obj_t *logo_box = make_clean_box(panel, 96, 96);
-    lv_obj_set_pos(logo_box, 22, 27);
-    lv_obj_set_style_radius(logo_box, 16, 0);
-    lv_obj_set_style_bg_color(logo_box, lv_color_hex(0x05180E), 0);
-    lv_obj_set_style_bg_opa(logo_box, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(logo_box, sub.active ? 2 : 1, 0);
-    lv_obj_set_style_border_color(
-        logo_box, sub.active ? lv_color_hex(0x39FF7A) : lv_color_hex(0x214D33), 0);
-
-    lv_obj_t *logo = lv_img_create(logo_box);
-    lv_img_set_src(logo, provider_logo(sub.provider));
-    lv_obj_center(logo);
-
-    // Center: Provider + 5h & 7d progress bars
-    lv_obj_t *title = lv_label_create(panel);
-    std::string heading = provider_name(sub.provider);
-    if (!sub.plan.empty()) heading += " · " + sub.plan;
-    if (sub.active) heading += "  [ACTIVE]";
-    lv_label_set_text(title, heading.c_str());
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(title, lv_color_hex(0xECFFF2), 0);
-    lv_obj_set_pos(title, 138, 18);
-
-    auto add_bar = [&](int y, const char *tag, const QuotaWindow &qw, bool is_inner) {
-        char head[64];
-        if (qw.present) {
-            const std::string cd = McpClient::format_countdown(qw.reset_at_epoch, now);
-            std::snprintf(head, sizeof(head), "%s  %d%% left   (%s)", tag,
-                          static_cast<int>(qw.remaining_percent + 0.5f), cd.c_str());
-        } else {
-            std::snprintf(head, sizeof(head), "%s  --", tag);
-        }
-        lv_obj_t *lbl = lv_label_create(panel);
-        lv_label_set_text(lbl, head);
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
-        lv_obj_set_style_text_color(lbl, lv_color_hex(0xA6CCB4), 0);
-        lv_obj_set_pos(lbl, 138, y);
-
-        lv_obj_t *bar = lv_bar_create(panel);
-        lv_obj_set_size(bar, 340, 8);
-        lv_obj_set_pos(bar, 138, y + 18);
-        lv_bar_set_range(bar, 0, 100);
-        lv_bar_set_value(bar, qw.present ? static_cast<int32_t>(qw.remaining_percent + 0.5f) : 0,
-                         LV_ANIM_OFF);
-        lv_obj_set_style_radius(bar, 4, LV_PART_MAIN);
-        lv_obj_set_style_radius(bar, 4, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(bar, lv_color_hex(0x133322), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(bar, quota_color(qw.remaining_percent, sub.provider, is_inner),
-                                  LV_PART_INDICATOR);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
-    };
-
-    add_bar(52, "5H", sub.five_hour, true);
-    add_bar(94, "7D", sub.weekly, false);
-
-    // Right: Reset countdown + BACK button
-    lv_obj_t *div = make_clean_box(panel, 1, 106);
-    lv_obj_set_pos(div, 500, 22);
-    lv_obj_set_style_bg_color(div, lv_color_hex(0x1E5433), 0);
-    lv_obj_set_style_bg_opa(div, LV_OPA_COVER, 0);
-
-    lv_obj_t *cd_lbl = lv_label_create(panel);
-    lv_label_set_text(cd_lbl, McpClient::format_countdown(sub.next_reset_epoch, now).c_str());
-    lv_obj_set_style_text_font(cd_lbl, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(cd_lbl, lv_color_hex(0x39FF7A), 0);
-    lv_obj_set_pos(cd_lbl, 518, 30);
-
-    lv_obj_t *back_btn = make_clean_box(panel, 100, 34);
-    lv_obj_set_pos(back_btn, 518, 86);
-    lv_obj_set_style_radius(back_btn, 8, 0);
-    lv_obj_set_style_bg_color(back_btn, lv_color_hex(0x0E2F1B), 0);
-    lv_obj_set_style_bg_opa(back_btn, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(back_btn, 1, 0);
-    lv_obj_set_style_border_color(back_btn, lv_color_hex(0x39FF7A), 0);
-    lv_obj_add_flag(back_btn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(
-        back_btn,
-        [](lv_event_t *e) {
-            auto *self = static_cast<PulseUI *>(lv_event_get_user_data(e));
-            self->render_dashboard();
-        },
-        LV_EVENT_CLICKED, this);
-
-    lv_obj_t *btxt = lv_label_create(back_btn);
-    lv_label_set_text(btxt, "BACK");
-    lv_obj_set_style_text_font(btxt, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(btxt, lv_color_hex(0x7DFFAA), 0);
-    lv_obj_center(btxt);
 }
 
 void PulseUI::refresh_countdowns() {

@@ -37,7 +37,6 @@ class PulseUI {
     void build_status_bar();
     void clear_content();
     void render_dashboard();
-    void render_detail(std::size_t index);
     void update_scroll_thumb();
 
     UiCallbacks cb_;
@@ -49,7 +48,6 @@ class PulseUI {
     std::string error_title_;
     std::string error_detail_;
     std::vector<SubscriptionInfo> subs_;
-    std::size_t detail_index_ = 0;
 
     // LVGL widgets
     void *matrix_buf_ = nullptr;
