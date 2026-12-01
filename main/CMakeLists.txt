@@ -1,0 +1,44 @@
+idf_component_register(
+    SRCS
+        "main.cpp"
+        "storage.cpp"
+        "http_client.cpp"
+        "auth.cpp"
+        "mcp_client.cpp"
+        "display_bsp.cpp"
+        "ui.cpp"
+        "assets/brand_logos.c"
+        "assets/power_hint.c"
+    INCLUDE_DIRS
+        "."
+        "assets"
+    PRIV_REQUIRES
+        eh_agent
+        nlohmann_json
+        lvgl
+        esp_lcd
+        esp_lcd_axs15231b
+        esp_io_expander_tca9554
+        esp_driver_gpio
+        esp_driver_i2c
+        esp_driver_ledc
+        esp_driver_spi
+        esp_adc
+        esp_http_client
+        esp_timer
+        esp_wifi
+        esp_netif
+        esp_event
+        mbedtls
+        littlefs
+        nvs_flash
+)
+
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    OKOU_API_ORIGIN_STR="${OKOU_API_ORIGIN}"
+    OKOU_OAUTH_CLIENT_ID_STR="${OKOU_OAUTH_CLIENT_ID}"
+    OKOU_APP_VERSION_STR="${OKOU_APP_VERSION}"
+)
+target_compile_options(${COMPONENT_LIB} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>
+)

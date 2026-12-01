@@ -1,0 +1,3 @@
+[submodule "components/eh_agent"]
+	path = components/eh_agent
+	url = https://github.com/esphub-ai/esphub-sdk.git
