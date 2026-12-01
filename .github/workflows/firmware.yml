@@ -1,0 +1,20 @@
+name: Firmware
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Test OAuth cache migration
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libmbedtls-dev
+          g++ -std=c++17 -ffunction-sections -fdata-sections -Itests/host -Imain -Icomponents/nlohmann_json/include main/auth.cpp tests/oauth_cache.cpp -Wl,--gc-sections -lmbedcrypto -o /tmp/oauth-cache-test
+          /tmp/oauth-cache-test
+      - name: Build ESP32-S3 firmware
+        run: docker run --rm -v "$PWD:/project" -w /project espressif/idf:v5.5.4 idf.py build

@@ -266,6 +266,9 @@ Tokens OAuth::parse_tokens(const Json &body, const Tokens &previous) const {
     if (!type.empty() && type != "bearer")
         throw auth_error("Unsupported token type");
     auto j = claims(t.access_token);
+    const auto org_id = str(j, "org_id");
+    if (org_id.rfind("org_", 0) != 0 || org_id.size() <= 4)
+        throw auth_error("Scan again and select a workspace");
     t.user_id = str(j, "sub", true);
     if (t.user_id.rfind("user_", 0) != 0)
         throw auth_error("Invalid user subject");

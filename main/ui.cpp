@@ -468,6 +468,12 @@ void PulseUI::show_login(const DeviceCode &code, int remaining_sec) {
     lv_obj_center(qr);
 
     // Center: Big glowing user_code + verification URI
+    lv_obj_t *instruction = lv_label_create(panel);
+    lv_label_set_text(instruction, "Scan and select your workspace");
+    lv_obj_set_style_text_font(instruction, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(instruction, lv_color_hex(0xE6F7EC), 0);
+    lv_obj_set_pos(instruction, 156, 12);
+
     lv_obj_t *code_lbl = lv_label_create(panel);
     lv_label_set_text(code_lbl, code.user_code.c_str());
     lv_obj_set_style_text_font(code_lbl, &lv_font_montserrat_24, 0);
