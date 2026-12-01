@@ -32,7 +32,7 @@ struct Config {
     std::string oauth_client_id = OKOU_OAUTH_CLIENT_ID_STR;
     std::string oauth_resource = std::string(OKOU_API_ORIGIN_STR) + "/mcp";
     std::string oauth_scope =
-        "openid profile offline_access okou:subscription:read";
+        "openid profile offline_access okou:subscription:read user:org:read";
     std::string data_dir = "/data";
     bool flip_180 = false;
     bool dual_ring = true;
