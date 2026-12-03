@@ -38,8 +38,10 @@ class PulseUI {
     void build_status_bar();
     void clear_content();
     void render_dashboard();
-    void build_esphub_panel();
-    void refresh_esphub_panel();
+    void build_esphub_tile();
+    void refresh_esphub_tile();
+    void build_clock_tile();
+    void refresh_clock_tile();
     void update_scroll_thumb();
 
     UiCallbacks cb_;
@@ -65,12 +67,10 @@ class PulseUI {
     lv_obj_t *carousel_ = nullptr;
     lv_obj_t *scroll_thumb_ = nullptr;
     lv_obj_t *login_timer_lbl_ = nullptr;
-    lv_obj_t *esphub_panel_ = nullptr;
-    lv_obj_t *esphub_dot_ = nullptr;
-    lv_obj_t *esphub_rate_lbl_ = nullptr;
+    lv_obj_t *esphub_tile_ = nullptr;
     lv_obj_t *esphub_online_lbl_ = nullptr;
-    lv_obj_t *esphub_total_lbl_ = nullptr;
-    lv_obj_t *esphub_bar_fill_ = nullptr;
+    lv_obj_t *clock_tile_time_lbl_ = nullptr;
+    lv_obj_t *clock_tile_date_lbl_ = nullptr;
 
     std::vector<lv_obj_t *> reset_labels_;
 };

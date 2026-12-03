@@ -126,13 +126,13 @@ lv_obj_t *make_clean_box(lv_obj_t *parent, lv_coord_t w, lv_coord_t h) {
     return o;
 }
 
-constexpr int ESPHUB_SPLIT_LEFT_W = 392;
-constexpr int ESPHUB_DIVIDER_X = 396;
-constexpr int ESPHUB_PANEL_X = 406;
-constexpr int ESPHUB_PANEL_Y = 8;
-constexpr int ESPHUB_PANEL_W = 222;
-constexpr int ESPHUB_PANEL_H = 134;
-constexpr int ESPHUB_BAR_W = 190;
+constexpr int TILE_W = 118;
+constexpr int TILE_H = 134;
+
+const char *weekday_abbr(int wday) {
+    static constexpr const char *kDays[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+    return (wday >= 0 && wday < 7) ? kDays[wday] : "---";
+}
 
 } // namespace
 
@@ -354,6 +354,7 @@ void PulseUI::update_system(const SystemStatus &status) {
             lv_label_set_text(clock_lbl_, "--:--");
         }
     }
+    refresh_clock_tile();
 
     // Wi-Fi 3-bar signal strength
     const int bars = !sys_.wifi_connected ? 0
@@ -393,12 +394,10 @@ void PulseUI::clear_content() {
     carousel_ = nullptr;
     scroll_thumb_ = nullptr;
     login_timer_lbl_ = nullptr;
-    esphub_panel_ = nullptr;
-    esphub_dot_ = nullptr;
-    esphub_rate_lbl_ = nullptr;
+    esphub_tile_ = nullptr;
     esphub_online_lbl_ = nullptr;
-    esphub_total_lbl_ = nullptr;
-    esphub_bar_fill_ = nullptr;
+    clock_tile_time_lbl_ = nullptr;
+    clock_tile_date_lbl_ = nullptr;
     reset_labels_.clear();
 }
 
@@ -407,10 +406,10 @@ void PulseUI::update_esphub_stats(const EspHubStats &stats) {
     esphub_stats_ = stats;
     if (mode_ != ScreenMode::dashboard)
         return;
-    if (layout_changed || (esphub_stats_.configured && !esphub_panel_)) {
+    if (layout_changed || (esphub_stats_.configured && !esphub_tile_)) {
         render_dashboard();
     } else if (esphub_stats_.configured) {
-        refresh_esphub_panel();
+        refresh_esphub_tile();
     }
 }
 
@@ -581,141 +580,133 @@ void PulseUI::show_subscriptions(const std::vector<SubscriptionInfo> &subs) {
     render_dashboard();
 }
 
-void PulseUI::build_esphub_panel() {
-    if (!esphub_stats_.configured || !content_layer_)
+void PulseUI::build_esphub_tile() {
+    if (!esphub_stats_.configured || !carousel_)
         return;
 
-    lv_obj_t *div = make_clean_box(content_layer_, 1, 110);
-    lv_obj_set_pos(div, ESPHUB_DIVIDER_X, 20);
-    lv_obj_set_style_bg_color(div, lv_color_hex(0x164D2B), 0);
-    lv_obj_set_style_bg_opa(div, 165, 0);
-    lv_obj_clear_flag(div, LV_OBJ_FLAG_CLICKABLE);
-
-    esphub_panel_ = make_clean_box(content_layer_, ESPHUB_PANEL_W, ESPHUB_PANEL_H);
-    lv_obj_set_pos(esphub_panel_, ESPHUB_PANEL_X, ESPHUB_PANEL_Y);
-    lv_obj_set_style_radius(esphub_panel_, 14, 0);
-    lv_obj_set_style_bg_color(esphub_panel_, lv_color_hex(0x020A06), 0);
-    lv_obj_set_style_bg_opa(esphub_panel_, 210, 0);
-    lv_obj_add_flag(esphub_panel_, LV_OBJ_FLAG_CLICKABLE);
+    esphub_tile_ = make_clean_box(carousel_, TILE_W, TILE_H);
+    lv_obj_set_style_radius(esphub_tile_, 14, 0);
+    lv_obj_set_style_bg_color(esphub_tile_, lv_color_hex(0x020A06), 0);
+    lv_obj_set_style_bg_opa(esphub_tile_, 206, 0);
+    lv_obj_add_flag(esphub_tile_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(
-        esphub_panel_,
+        esphub_tile_,
         [](lv_event_t *e) {
             auto *self = static_cast<PulseUI *>(lv_event_get_user_data(e));
             if (self->cb_.on_refresh) self->cb_.on_refresh();
         },
         LV_EVENT_CLICKED, this);
 
-    // Top header: live status dot + ESPHUB + online percentage
-    esphub_dot_ = make_clean_box(esphub_panel_, 7, 7);
-    lv_obj_set_pos(esphub_dot_, 16, 17);
-    lv_obj_set_style_radius(esphub_dot_, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(esphub_dot_, lv_color_hex(0xF0BD80), 0);
-    lv_obj_set_style_bg_opa(esphub_dot_, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(esphub_dot_, LV_OBJ_FLAG_CLICKABLE);
-
-    lv_obj_t *tag = lv_label_create(esphub_panel_);
-    lv_label_set_text(tag, "ESPHUB");
-    lv_obj_set_style_text_font(tag, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(tag, lv_color_hex(0x8FB59F), 0);
-    lv_obj_set_style_text_letter_space(tag, 1, 0);
-    lv_obj_set_pos(tag, 29, 14);
-    lv_obj_clear_flag(tag, LV_OBJ_FLAG_CLICKABLE);
-
-    esphub_rate_lbl_ = lv_label_create(esphub_panel_);
-    lv_label_set_text(esphub_rate_lbl_, "--%");
-    lv_obj_set_style_text_font(esphub_rate_lbl_, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(esphub_rate_lbl_, lv_color_hex(0x39FF7A), 0);
-    lv_obj_set_width(esphub_rate_lbl_, 64);
-    lv_obj_set_style_text_align(esphub_rate_lbl_, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(esphub_rate_lbl_, 142, 14);
-    lv_obj_clear_flag(esphub_rate_lbl_, LV_OBJ_FLAG_CLICKABLE);
-
-    // Hero readout: big online count + baseline-aligned "/ total"
-    lv_obj_t *row = make_clean_box(esphub_panel_, ESPHUB_BAR_W, 56);
-    lv_obj_set_pos(row, 16, 36);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    lv_obj_set_style_pad_column(row, 8, 0);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
-
-    esphub_online_lbl_ = lv_label_create(row);
+    esphub_online_lbl_ = lv_label_create(esphub_tile_);
     lv_label_set_text(esphub_online_lbl_, "--");
     lv_obj_set_style_text_font(esphub_online_lbl_, &lv_font_montserrat_48, 0);
     lv_obj_set_style_text_color(esphub_online_lbl_, lv_color_hex(0xE9FFF1), 0);
+    lv_obj_set_width(esphub_online_lbl_, TILE_W);
+    lv_obj_set_style_text_align(esphub_online_lbl_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(esphub_online_lbl_, 0, 38);
     lv_obj_clear_flag(esphub_online_lbl_, LV_OBJ_FLAG_CLICKABLE);
 
-    esphub_total_lbl_ = lv_label_create(row);
-    lv_label_set_text(esphub_total_lbl_, "");
-    lv_obj_set_style_text_font(esphub_total_lbl_, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(esphub_total_lbl_, lv_color_hex(0x5E9B74), 0);
-    lv_obj_set_style_pad_bottom(esphub_total_lbl_, 6, 0);
-    lv_obj_clear_flag(esphub_total_lbl_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *tag = lv_label_create(esphub_tile_);
+    lv_label_set_text(tag, "ESPHUB");
+    lv_obj_set_style_text_font(tag, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(tag, lv_color_hex(0x6FB387), 0);
+    lv_obj_set_style_text_letter_space(tag, 1, 0);
+    lv_obj_set_width(tag, TILE_W);
+    lv_obj_set_style_text_align(tag, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(tag, 0, 108);
+    lv_obj_clear_flag(tag, LV_OBJ_FLAG_CLICKABLE);
 
-    // Sleek bottom online-ratio bar
-    lv_obj_t *track = make_clean_box(esphub_panel_, ESPHUB_BAR_W, 7);
-    lv_obj_set_pos(track, 16, 108);
-    lv_obj_set_style_radius(track, 4, 0);
-    lv_obj_set_style_bg_color(track, lv_color_hex(0x123320), 0);
-    lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
-
-    esphub_bar_fill_ = make_clean_box(track, 0, 7);
-    lv_obj_set_pos(esphub_bar_fill_, 0, 0);
-    lv_obj_set_style_radius(esphub_bar_fill_, 4, 0);
-    lv_obj_set_style_bg_color(esphub_bar_fill_, lv_color_hex(0x39FF7A), 0);
-    lv_obj_set_style_bg_opa(esphub_bar_fill_, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(esphub_bar_fill_, LV_OBJ_FLAG_CLICKABLE);
-
-    refresh_esphub_panel();
+    refresh_esphub_tile();
 }
 
-void PulseUI::refresh_esphub_panel() {
-    if (!esphub_panel_)
+void PulseUI::refresh_esphub_tile() {
+    if (!esphub_online_lbl_)
         return;
 
-    if (esphub_dot_) {
-        lv_color_t dot = esphub_stats_.error ? lv_color_hex(0xFB7185)
-                         : (esphub_stats_.loaded ? lv_color_hex(0x39FF7A)
-                                                 : lv_color_hex(0xF0BD80));
-        lv_obj_set_style_bg_color(esphub_dot_, dot, 0);
-    }
-
     if (!esphub_stats_.loaded) {
-        if (esphub_online_lbl_)
-            lv_label_set_text(esphub_online_lbl_, esphub_stats_.error ? "!" : "--");
-        if (esphub_total_lbl_)
-            lv_label_set_text(esphub_total_lbl_, "");
-        if (esphub_rate_lbl_)
-            lv_label_set_text(esphub_rate_lbl_, "--%");
-        if (esphub_bar_fill_)
-            lv_obj_set_width(esphub_bar_fill_, 0);
+        lv_obj_set_style_text_font(esphub_online_lbl_, &lv_font_montserrat_48, 0);
+        lv_obj_set_pos(esphub_online_lbl_, 0, 38);
+        lv_obj_set_style_text_color(
+            esphub_online_lbl_,
+            esphub_stats_.error ? lv_color_hex(0xFB7185) : lv_color_hex(0xF0BD80), 0);
+        lv_label_set_text(esphub_online_lbl_, esphub_stats_.error ? "!" : "--");
         return;
     }
 
     const int online = std::max(0, esphub_stats_.online_count);
-    const int total = std::max(online, esphub_stats_.total_things);
-
     char obuf[16];
     std::snprintf(obuf, sizeof(obuf), "%d", online);
-    if (esphub_online_lbl_)
-        lv_label_set_text(esphub_online_lbl_, obuf);
 
-    char tbuf[20];
-    std::snprintf(tbuf, sizeof(tbuf), "/ %d", total);
-    if (esphub_total_lbl_)
-        lv_label_set_text(esphub_total_lbl_, tbuf);
+    if (online >= 1000) {
+        lv_obj_set_style_text_font(esphub_online_lbl_, &lv_font_montserrat_32, 0);
+        lv_obj_set_pos(esphub_online_lbl_, 0, 46);
+    } else {
+        lv_obj_set_style_text_font(esphub_online_lbl_, &lv_font_montserrat_48, 0);
+        lv_obj_set_pos(esphub_online_lbl_, 0, 38);
+    }
+    lv_obj_set_style_text_color(
+        esphub_online_lbl_,
+        esphub_stats_.error ? lv_color_hex(0xF0BD80) : lv_color_hex(0xE9FFF1), 0);
+    lv_label_set_text(esphub_online_lbl_, obuf);
+}
 
-    const int pct = (total > 0) ? ((online * 100 + total / 2) / total) : 0;
-    char pbuf[12];
-    std::snprintf(pbuf, sizeof(pbuf), "%d%%", std::clamp(pct, 0, 100));
-    if (esphub_rate_lbl_)
-        lv_label_set_text(esphub_rate_lbl_, pbuf);
+void PulseUI::build_clock_tile() {
+    if (!carousel_)
+        return;
 
-    if (esphub_bar_fill_) {
-        int fill_w = (total > 0) ? (ESPHUB_BAR_W * online) / total : 0;
-        if (online > 0 && fill_w < 6)
-            fill_w = 6;
-        lv_obj_set_width(esphub_bar_fill_, std::clamp(fill_w, 0, ESPHUB_BAR_W));
+    lv_obj_t *tile = make_clean_box(carousel_, TILE_W, TILE_H);
+    lv_obj_set_style_radius(tile, 14, 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(0x020A06), 0);
+    lv_obj_set_style_bg_opa(tile, 206, 0);
+    lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(
+        tile,
+        [](lv_event_t *e) {
+            auto *self = static_cast<PulseUI *>(lv_event_get_user_data(e));
+            if (self->cb_.on_toggle_flip) self->cb_.on_toggle_flip();
+        },
+        LV_EVENT_LONG_PRESSED, this);
+
+    clock_tile_time_lbl_ = lv_label_create(tile);
+    lv_label_set_text(clock_tile_time_lbl_, "--:--");
+    lv_obj_set_style_text_font(clock_tile_time_lbl_, &lv_font_montserrat_32, 0);
+    lv_obj_set_style_text_color(clock_tile_time_lbl_, lv_color_hex(0xE9FFF1), 0);
+    lv_obj_set_width(clock_tile_time_lbl_, TILE_W);
+    lv_obj_set_style_text_align(clock_tile_time_lbl_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(clock_tile_time_lbl_, 0, 46);
+    lv_obj_clear_flag(clock_tile_time_lbl_, LV_OBJ_FLAG_CLICKABLE);
+
+    clock_tile_date_lbl_ = lv_label_create(tile);
+    lv_label_set_text(clock_tile_date_lbl_, "--/-- ---");
+    lv_obj_set_style_text_font(clock_tile_date_lbl_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(clock_tile_date_lbl_, lv_color_hex(0x8FB59F), 0);
+    lv_obj_set_width(clock_tile_date_lbl_, TILE_W);
+    lv_obj_set_style_text_align(clock_tile_date_lbl_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(clock_tile_date_lbl_, 0, 108);
+    lv_obj_clear_flag(clock_tile_date_lbl_, LV_OBJ_FLAG_CLICKABLE);
+
+    refresh_clock_tile();
+}
+
+void PulseUI::refresh_clock_tile() {
+    if (!clock_tile_time_lbl_ || !clock_tile_date_lbl_)
+        return;
+
+    const std::time_t now = std::time(nullptr);
+    if (now > 1700000000LL) {
+        std::tm local{};
+        localtime_r(&now, &local);
+        char tbuf[8];
+        std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d", local.tm_hour, local.tm_min);
+        lv_label_set_text(clock_tile_time_lbl_, tbuf);
+
+        char dbuf[16];
+        std::snprintf(dbuf, sizeof(dbuf), "%02d/%02d %s", local.tm_mon + 1, local.tm_mday,
+                      weekday_abbr(local.tm_wday));
+        lv_label_set_text(clock_tile_date_lbl_, dbuf);
+    } else {
+        lv_label_set_text(clock_tile_time_lbl_, "--:--");
+        lv_label_set_text(clock_tile_date_lbl_, "--/-- ---");
     }
 }
 
@@ -724,33 +715,26 @@ void PulseUI::render_dashboard() {
     clear_content();
 
     const bool show_esphub = esphub_stats_.configured;
-
-    if (subs_.empty() && !show_esphub) {
-        show_booting("NO ACTIVE SUBSCRIPTIONS");
-        return;
-    }
-
-    const int left_w = show_esphub ? ESPHUB_SPLIT_LEFT_W : W;
-    const std::size_t max_visible = show_esphub ? 3U : 5U;
-    const bool overflow = subs_.size() > max_visible;
+    const std::size_t total_tiles = subs_.size() + (show_esphub ? 1U : 0U) + 1U;
+    const bool overflow = total_tiles > 5U;
 
     carousel_ = lv_obj_create(content_layer_);
     lv_obj_remove_style_all(carousel_);
-    lv_obj_set_size(carousel_, left_w, BODY_H - (overflow ? 8 : 0));
+    lv_obj_set_size(carousel_, W, BODY_H - (overflow ? 8 : 0));
     lv_obj_set_pos(carousel_, 0, 0);
     lv_obj_set_flex_flow(carousel_, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(carousel_, overflow ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(carousel_, show_esphub ? 8 : 10, 0);
-    lv_obj_set_style_pad_left(carousel_, show_esphub ? 12 : 14, 0);
-    lv_obj_set_style_pad_right(carousel_, show_esphub ? 10 : 14, 0);
+    lv_obj_set_style_pad_column(carousel_, 6, 0);
+    lv_obj_set_style_pad_left(carousel_, 13, 0);
+    lv_obj_set_style_pad_right(carousel_, 13, 0);
     lv_obj_set_scroll_dir(carousel_, LV_DIR_HOR);
     lv_obj_set_scrollbar_mode(carousel_, LV_SCROLLBAR_MODE_OFF);
 
     const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
 
     for (const auto &sub : subs_) {
-        lv_obj_t *tile = make_clean_box(carousel_, 118, 134);
+        lv_obj_t *tile = make_clean_box(carousel_, TILE_W, TILE_H);
         lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(tile, 14, 0);
 
@@ -867,10 +851,15 @@ void PulseUI::render_dashboard() {
         reset_labels_.push_back(reset_lbl);
     }
 
+    if (show_esphub) {
+        build_esphub_tile();
+    }
+    build_clock_tile();
+
     if (overflow) {
         // Minimal 3px Matrix-green scroll rail (no text)
         lv_obj_t *rail = make_clean_box(content_layer_, 72, 3);
-        lv_obj_set_pos(rail, (left_w - 72) / 2, BODY_H - 6);
+        lv_obj_set_pos(rail, (W - 72) / 2, BODY_H - 6);
         lv_obj_set_style_radius(rail, 2, 0);
         lv_obj_set_style_bg_color(rail, lv_color_hex(0x164A2B), 0);
         lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, 0);
@@ -891,10 +880,6 @@ void PulseUI::render_dashboard() {
         lv_obj_update_layout(carousel_);
         update_scroll_thumb();
     }
-
-    if (show_esphub) {
-        build_esphub_panel();
-    }
 }
 
 void PulseUI::update_scroll_thumb() {
@@ -905,8 +890,7 @@ void PulseUI::update_scroll_thumb() {
     const lv_coord_t total_extra = sx + right;
     if (total_extra <= 0)
         return;
-    const int viewport_w = esphub_stats_.configured ? ESPHUB_SPLIT_LEFT_W : W;
-    const int thumb_w = std::max(18, (72 * viewport_w) / (viewport_w + total_extra));
+    const int thumb_w = std::max(18, (72 * W) / (W + total_extra));
     const int x = (sx * (72 - thumb_w)) / total_extra;
     lv_obj_set_width(scroll_thumb_, thumb_w);
     lv_obj_set_x(scroll_thumb_, std::clamp(x, 0, 72 - thumb_w));
