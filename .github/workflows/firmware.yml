@@ -16,6 +16,8 @@ jobs:
           sudo apt-get install -y libmbedtls-dev
           g++ -std=c++17 -ffunction-sections -fdata-sections -Itests/host -Imain -Icomponents/nlohmann_json/include main/auth.cpp tests/oauth_cache.cpp -Wl,--gc-sections -lmbedcrypto -o /tmp/oauth-cache-test
           /tmp/oauth-cache-test
+      - name: Test snapshot HTML
+        run: g++ -std=c++17 -Wall -Wextra -Werror -Imain -Icomponents/nlohmann_json/include tests/web_page.cpp -o /tmp/web-page-test && /tmp/web-page-test
       - name: Test desk orientation
         run: g++ -std=c++17 -Imain tests/desk_orientation.cpp -o /tmp/desk-orientation && /tmp/desk-orientation
       - name: Build ESP32-S3 firmware

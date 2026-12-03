@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "main.cpp"
+        "web_server.cpp"
         "storage.cpp"
         "http_client.cpp"
         "auth.cpp"
@@ -25,6 +26,8 @@ idf_component_register(
         esp_driver_spi
         esp_adc
         esp_http_client
+        esp_http_server
+        lwip
         esp_timer
         esp_wifi
         esp_netif
