@@ -47,7 +47,7 @@ void sync_failed() {
     sync_ok = false;
 }
 void start() {
-    auto cfg = HTTPD_DEFAULT_CONFIG();
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = 80;
     cfg.stack_size = 8192;
     cfg.max_open_sockets = 3;
