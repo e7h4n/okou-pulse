@@ -252,6 +252,8 @@ SubscriptionResult McpClient::list_subscriptions() {
             s.plan = safe_str(item, "plan");
         if (strcasecmp(s.plan.c_str(), "free") == 0)
             continue;
+        if (!s.active)
+            continue;
 
         const Json *usage = nullptr;
         if (item.contains("subscriptionUsage") && item["subscriptionUsage"].is_object())

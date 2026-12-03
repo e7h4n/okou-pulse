@@ -25,6 +25,7 @@ class PulseUI {
     bool dual_ring() const { return dual_ring_; }
 
     void update_system(const SystemStatus &status);
+    void update_esphub_stats(const EspHubStats &stats);
     void show_booting(const std::string &headline);
     void show_login(const DeviceCode &code, int remaining_sec);
     void show_error(const std::string &title, const std::string &detail);
@@ -37,12 +38,15 @@ class PulseUI {
     void build_status_bar();
     void clear_content();
     void render_dashboard();
+    void build_esphub_panel();
+    void refresh_esphub_panel();
     void update_scroll_thumb();
 
     UiCallbacks cb_;
     bool dual_ring_ = true;
     ScreenMode mode_ = ScreenMode::booting;
     SystemStatus sys_{};
+    EspHubStats esphub_stats_{};
     DeviceCode current_code_{};
     int login_remaining_sec_ = 0;
     std::string error_title_;
@@ -61,6 +65,12 @@ class PulseUI {
     lv_obj_t *carousel_ = nullptr;
     lv_obj_t *scroll_thumb_ = nullptr;
     lv_obj_t *login_timer_lbl_ = nullptr;
+    lv_obj_t *esphub_panel_ = nullptr;
+    lv_obj_t *esphub_dot_ = nullptr;
+    lv_obj_t *esphub_rate_lbl_ = nullptr;
+    lv_obj_t *esphub_online_lbl_ = nullptr;
+    lv_obj_t *esphub_total_lbl_ = nullptr;
+    lv_obj_t *esphub_bar_fill_ = nullptr;
 
     std::vector<lv_obj_t *> reset_labels_;
 };

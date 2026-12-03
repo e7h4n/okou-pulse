@@ -103,6 +103,40 @@ void register_esphub_commands() {
                         return 0;
                     });
 
+    eh_cmd_register("set_esphub_stats", "Set EspHub stats endpoint: set_esphub_stats <url> [cf_client_id] [cf_client_secret]",
+                    [](int argc, char **argv, eh_out_t *out) -> int {
+                        if (argc < 2 || std::strncmp(argv[1], "https://", 8) != 0) {
+                            eh_outf(out, "Usage: set_esphub_stats <https://...> [cf_client_id] [cf_client_secret]\n");
+                            return 1;
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(g_state_mtx);
+                            g_cfg.esphub_stats_url = argv[1];
+                            g_cfg.esphub_cf_client_id = (argc >= 3 && argv[2]) ? argv[2] : "";
+                            g_cfg.esphub_cf_client_secret = (argc >= 4 && argv[3]) ? argv[3] : "";
+                            okou::storage::save_config_overrides(g_cfg);
+                        }
+                        g_want_config_reload.store(true);
+                        g_want_refresh.store(true);
+                        eh_outf(out, "Saved EspHub stats URL (credentials stored locally)\n");
+                        return 0;
+                    });
+
+    eh_cmd_register("clear_esphub_stats", "Clear EspHub online stats configuration",
+                    [](int, char **, eh_out_t *out) -> int {
+                        {
+                            std::lock_guard<std::mutex> lk(g_state_mtx);
+                            g_cfg.esphub_stats_url.clear();
+                            g_cfg.esphub_cf_client_id.clear();
+                            g_cfg.esphub_cf_client_secret.clear();
+                            okou::storage::save_config_overrides(g_cfg);
+                        }
+                        g_want_config_reload.store(true);
+                        g_want_refresh.store(true);
+                        eh_outf(out, "Cleared EspHub stats config\n");
+                        return 0;
+                    });
+
     eh_cmd_register("bootloader", "Enter EspHub Bootloader for OTA",
                     [](int, char **, eh_out_t *out) -> int {
                         eh_outf(out, "Entering EspHub bootloader...\n");
@@ -232,6 +266,33 @@ void status_and_button_task(void *) {
                     okou::storage::save_config_overrides(g_cfg);
                     g_want_config_reload.store(true);
                     g_want_reauth.store(true);
+                } else if (cmd == "set_esphub_stats") {
+                    const std::string url = payload.value("url", "");
+                    if (url.rfind("https://", 0) == 0) {
+                        {
+                            std::lock_guard<std::mutex> lk(g_state_mtx);
+                            g_cfg.esphub_stats_url = url;
+                            g_cfg.esphub_cf_client_id = payload.value("client_id", "");
+                            g_cfg.esphub_cf_client_secret = payload.value("client_secret", "");
+                            okou::storage::save_config_overrides(g_cfg);
+                        }
+                        g_want_config_reload.store(true);
+                        g_want_refresh.store(true);
+                        ESP_LOGI(TAG, "Configured EspHub stats endpoint via message");
+                    } else {
+                        ESP_LOGW(TAG, "Ignored set_esphub_stats with invalid URL");
+                    }
+                } else if (cmd == "clear_esphub_stats") {
+                    {
+                        std::lock_guard<std::mutex> lk(g_state_mtx);
+                        g_cfg.esphub_stats_url.clear();
+                        g_cfg.esphub_cf_client_id.clear();
+                        g_cfg.esphub_cf_client_secret.clear();
+                        okou::storage::save_config_overrides(g_cfg);
+                    }
+                    g_want_config_reload.store(true);
+                    g_want_refresh.store(true);
+                    ESP_LOGI(TAG, "Cleared EspHub stats config");
                 }
             } catch (...) {
             }
@@ -257,6 +318,48 @@ void status_and_button_task(void *) {
     }
 }
 
+okou::EspHubStats fetch_esphub_stats(okou::Http &http, const okou::Config &cfg,
+                                     const okou::EspHubStats &prev) {
+    okou::EspHubStats st = prev;
+    st.configured = !cfg.esphub_stats_url.empty();
+    if (!st.configured) {
+        st.loaded = false;
+        st.error = false;
+        st.online_count = 0;
+        st.total_things = 0;
+        return st;
+    }
+
+    try {
+        std::map<std::string, std::string> headers = {{"Accept", "application/json"}};
+        if (!cfg.esphub_cf_client_id.empty())
+            headers["CF-Access-Client-Id"] = cfg.esphub_cf_client_id;
+        if (!cfg.esphub_cf_client_secret.empty())
+            headers["CF-Access-Client-Secret"] = cfg.esphub_cf_client_secret;
+
+        const auto r = http.request("GET", cfg.esphub_stats_url, {}, {}, headers, 8192);
+        if (r.status == 200) {
+            auto j = r.json();
+            if (j.is_object() && j.contains("onlineCount") && j["onlineCount"].is_number_integer()) {
+                st.online_count = j["onlineCount"].get<int>();
+                st.total_things = j.value("totalThings", st.online_count);
+                st.loaded = true;
+                st.error = false;
+                ESP_LOGI(TAG, "EspHub online stats: %d / %d", st.online_count, st.total_things);
+                return st;
+            }
+            ESP_LOGW(TAG, "EspHub stats JSON missing onlineCount");
+        } else {
+            ESP_LOGW(TAG, "EspHub stats HTTP status=%ld", r.status);
+        }
+    } catch (const std::exception &e) {
+        ESP_LOGW(TAG, "EspHub stats fetch error: %s", e.what());
+    }
+
+    st.error = true;
+    return st;
+}
+
 void okou_worker_task(void *) {
     okou::Http http;
     okou::Config local_cfg;
@@ -268,6 +371,8 @@ void okou_worker_task(void *) {
     okou::OAuth oauth(local_cfg, http);
     okou::Tokens tokens = oauth.load();
     okou::McpClient mcp(local_cfg, http, tokens);
+    okou::EspHubStats esphub_stats;
+    esphub_stats.configured = !local_cfg.esphub_stats_url.empty();
 
     // Wait for Wi-Fi connection (managed by eh_manage_wifi)
     while (!eh_net_has_ip()) {
@@ -285,6 +390,15 @@ void okou_worker_task(void *) {
             local_cfg = g_cfg;
             oauth.set_config(local_cfg);
             mcp.set_config(local_cfg);
+            const bool now_cfg = !local_cfg.esphub_stats_url.empty();
+            if (esphub_stats.configured != now_cfg) {
+                esphub_stats = {};
+                esphub_stats.configured = now_cfg;
+                if (okou::bsp::lvgl_lock(200)) {
+                    if (g_ui) g_ui->update_esphub_stats(esphub_stats);
+                    okou::bsp::lvgl_unlock();
+                }
+            }
         }
 
         if (g_want_reauth.exchange(false)) {
@@ -399,12 +513,18 @@ void okou_worker_task(void *) {
             }
         }
 
-        // Phase 3: Poll Okou MCP `list_subscriptions`
+        // Phase 3: Poll Okou MCP `list_subscriptions` + optional EspHub online stats
         const int64_t mono_s = esp_timer_get_time() / 1000000LL;
         if (g_want_refresh.exchange(false) || mono_s >= next_fetch_mono_s) {
             try {
                 auto result = mcp.list_subscriptions();
+                if (!local_cfg.esphub_stats_url.empty()) {
+                    esphub_stats = fetch_esphub_stats(http, local_cfg, esphub_stats);
+                } else {
+                    esphub_stats = {};
+                }
                 if (okou::bsp::lvgl_lock(250)) {
+                    g_ui->update_esphub_stats(esphub_stats);
                     if (result.status == 200) {
                         g_ui->show_subscriptions(result.subscriptions);
                     } else {
@@ -464,10 +584,12 @@ extern "C" void app_main(void) {
     // 3. Init Waveshare 3.49B AXS15231B landscape display + touch + LVGL
     bool init_flip = false;
     bool init_dual = true;
+    bool init_esphub = false;
     {
         std::lock_guard<std::mutex> lk(g_state_mtx);
         init_flip = g_cfg.flip_180;
         init_dual = g_cfg.dual_ring;
+        init_esphub = !g_cfg.esphub_stats_url.empty();
     }
 
     if (!okou::bsp::init(init_flip)) {
@@ -494,6 +616,9 @@ extern "C" void app_main(void) {
         g_ui = std::make_unique<okou::PulseUI>(std::move(callbacks));
         g_ui->init();
         g_ui->set_dual_ring(init_dual);
+        okou::EspHubStats init_stats;
+        init_stats.configured = init_esphub;
+        g_ui->update_esphub_stats(init_stats);
         g_ui->show_booting("CONNECTING WI-FI...");
         g_ui->update_system(okou::bsp::poll_system_status());
         okou::bsp::lvgl_unlock();

@@ -109,11 +109,14 @@ HttpResponse Http::request(const std::string &method, const std::string &url,
 
     const int write_len = static_cast<int>(body.size());
     esp_err_t err = esp_http_client_open(client, write_len);
-    // Discovery GETs can safely retry after a transient DNS or connect failure.
-    while (err == ESP_ERR_HTTP_CONNECT && method == "GET" && !(cancelled_ && cancelled_->load())) {
-        ESP_LOGW(TAG, "Retrying HTTPS connection in 3s");
+    // Discovery GETs can safely retry a couple times after a transient DNS or connect failure.
+    int retries = 0;
+    while (err == ESP_ERR_HTTP_CONNECT && method == "GET" && retries < 2 &&
+           !(cancelled_ && cancelled_->load())) {
+        ++retries;
+        ESP_LOGW(TAG, "Retrying HTTPS connection (%d/2) in 2s", retries);
         esp_http_client_close(client);
-        vTaskDelay(pdMS_TO_TICKS(3000));
+        vTaskDelay(pdMS_TO_TICKS(2000));
         err = esp_http_client_open(client, write_len);
     }
     if (err != ESP_OK) {

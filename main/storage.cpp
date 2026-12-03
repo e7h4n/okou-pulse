@@ -115,6 +115,12 @@ void load_config_overrides(Config &cfg) {
         cfg.flip_180 = j["flip_180"].get<bool>();
     if (j.contains("dual_ring") && j["dual_ring"].is_boolean())
         cfg.dual_ring = j["dual_ring"].get<bool>();
+    if (j.contains("esphub_stats_url") && j["esphub_stats_url"].is_string())
+        cfg.esphub_stats_url = j["esphub_stats_url"].get<std::string>();
+    if (j.contains("esphub_cf_client_id") && j["esphub_cf_client_id"].is_string())
+        cfg.esphub_cf_client_id = j["esphub_cf_client_id"].get<std::string>();
+    if (j.contains("esphub_cf_client_secret") && j["esphub_cf_client_secret"].is_string())
+        cfg.esphub_cf_client_secret = j["esphub_cf_client_secret"].get<std::string>();
     if (!migrated) {
         ESP_LOGI(TAG, "Migrate device auth: saved client override=%d, local session=%d",
                  int(j.contains("oauth_client_id")), int(exists(cfg.data_dir + "/tokens.json")));
@@ -127,10 +133,14 @@ void load_config_overrides(Config &cfg) {
 void save_config_overrides(const Config &cfg) {
     try {
         write_json_atomic(cfg.data_dir + "/config.json",
-                          {{"desk_display_config", true}, {"oauth_client_id", cfg.oauth_client_id},
+                          {{"desk_display_config", true},
+                           {"oauth_client_id", cfg.oauth_client_id},
                            {"oauth_scope", cfg.oauth_scope},
                            {"flip_180", cfg.flip_180},
-                           {"dual_ring", cfg.dual_ring}});
+                           {"dual_ring", cfg.dual_ring},
+                           {"esphub_stats_url", cfg.esphub_stats_url},
+                           {"esphub_cf_client_id", cfg.esphub_cf_client_id},
+                           {"esphub_cf_client_secret", cfg.esphub_cf_client_secret}});
     } catch (const std::exception &e) {
         ESP_LOGW(TAG, "Save config failed: %s", e.what());
     }

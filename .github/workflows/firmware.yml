@@ -20,3 +20,9 @@ jobs:
         run: g++ -std=c++17 -Imain tests/desk_orientation.cpp -o /tmp/desk-orientation && /tmp/desk-orientation
       - name: Build ESP32-S3 firmware
         run: docker run --rm -v "$PWD:/project" -w /project espressif/idf:v5.5.4 idf.py build
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: okou-pulse-349
+          path: build/okou-pulse-349.bin
+          retention-days: 14

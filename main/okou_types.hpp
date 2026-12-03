@@ -19,7 +19,7 @@
 #endif
 
 #ifndef OKOU_APP_VERSION_STR
-#define OKOU_APP_VERSION_STR "0.1.9"
+#define OKOU_APP_VERSION_STR "0.1.10"
 #endif
 
 namespace okou {
@@ -36,6 +36,17 @@ struct Config {
     std::string data_dir = "/data";
     bool flip_180 = false;
     bool dual_ring = true;
+    std::string esphub_stats_url;
+    std::string esphub_cf_client_id;
+    std::string esphub_cf_client_secret;
+};
+
+struct EspHubStats {
+    bool configured = false;
+    bool loaded = false;
+    bool error = false;
+    int online_count = 0;
+    int total_things = 0;
 };
 
 struct HttpResponse {
