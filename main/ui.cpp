@@ -696,11 +696,11 @@ void PulseUI::refresh_clock_tile() {
     if (now > 1700000000LL) {
         std::tm local{};
         localtime_r(&now, &local);
-        char tbuf[8];
+        char tbuf[16];
         std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d", local.tm_hour, local.tm_min);
         lv_label_set_text(clock_tile_time_lbl_, tbuf);
 
-        char dbuf[16];
+        char dbuf[32];
         std::snprintf(dbuf, sizeof(dbuf), "%02d/%02d %s", local.tm_mon + 1, local.tm_mday,
                       weekday_abbr(local.tm_wday));
         lv_label_set_text(clock_tile_date_lbl_, dbuf);
