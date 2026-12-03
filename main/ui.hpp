@@ -35,13 +35,13 @@ class PulseUI {
   private:
     void init_matrix_canvas();
     void step_matrix();
-    void build_status_bar();
     void clear_content();
     void render_dashboard();
     void build_esphub_tile();
     void refresh_esphub_tile();
     void build_clock_tile();
     void refresh_clock_tile();
+    void refresh_system_icons();
     void update_scroll_thumb();
 
     UiCallbacks cb_;
@@ -58,10 +58,7 @@ class PulseUI {
     // LVGL widgets
     void *matrix_buf_ = nullptr;
     lv_obj_t *matrix_canvas_ = nullptr;
-    lv_obj_t *status_dot_ = nullptr;
-    lv_obj_t *clock_lbl_ = nullptr;
     lv_obj_t *wifi_bar_[3] = {nullptr, nullptr, nullptr};
-    lv_obj_t *batt_lbl_ = nullptr;
     lv_obj_t *batt_fill_ = nullptr;
     lv_obj_t *content_layer_ = nullptr;
     lv_obj_t *carousel_ = nullptr;
