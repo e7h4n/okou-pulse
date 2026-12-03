@@ -405,6 +405,7 @@ void okou_worker_task(void *) {
 
         if (g_want_reauth.exchange(false)) {
             ESP_LOGI(TAG, "Clearing stored tokens for fresh Device Code sign-in");
+            okou::web::clear_subscriptions();
             oauth.logout(tokens);
             tokens = {};
             mcp.set_tokens(tokens);
@@ -510,6 +511,7 @@ void okou_worker_task(void *) {
                 mcp.set_tokens(tokens);
             } catch (const std::exception &e) {
                 ESP_LOGW(TAG, "Token refresh failed: %s", e.what());
+                okou::web::clear_subscriptions();
                 tokens = {};
                 continue;
             }
@@ -547,6 +549,7 @@ void okou_worker_task(void *) {
                         mcp.set_tokens(tokens);
                         next_fetch_mono_s = 0;
                     } catch (...) {
+                        okou::web::clear_subscriptions();
                         tokens = {};
                     }
                 } else {

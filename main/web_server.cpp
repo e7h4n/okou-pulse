@@ -42,6 +42,12 @@ void update_data(const std::vector<SubscriptionInfo> &subs, const EspHubStats &h
         updated = std::time(nullptr);
     }
 }
+void clear_subscriptions() {
+    std::lock_guard<std::mutex> lock(mutex);
+    subscriptions.clear();
+    updated = 0;
+    sync_ok = false;
+}
 void sync_failed() {
     std::lock_guard<std::mutex> lock(mutex);
     sync_ok = false;
