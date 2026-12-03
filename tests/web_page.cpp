@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: MIT
 #include "web_page.hpp"
+#include "web_access.hpp"
+#include <array>
 #include <cassert>
 #include <limits>
 int main() {
+    std::array<std::uint8_t, 16> address{};
+    assert(!okou::web::ipv6_loopback(address.data()));
+    address[15] = 1;
+    assert(okou::web::ipv6_loopback(address.data()));
+    address[10] = address[11] = 255;
+    address[12] = 127;
+    assert(okou::web::ipv6_loopback(address.data()));
+    address[12] = 192; address[13] = 168;
+    assert(!okou::web::ipv6_loopback(address.data()));
+    address.fill(0); address[0] = 0x20; address[1] = 1; address[15] = 1;
+    assert(!okou::web::ipv6_loopback(address.data()));
     setenv("TZ", "CST-8", 1); tzset();
     okou::SubscriptionInfo s;
     s.active = true; s.provider = okou::ProviderKind::claude;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "web_server.hpp"
 #include "web_page.hpp"
+#include "web_access.hpp"
 #include "eh_agent.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -60,12 +61,21 @@ void start() {
     cfg.lru_purge_enable = true;
     // Only EspHub's owner-authenticated tunnel may reach subscription data.
     cfg.open_fn = [](httpd_handle_t, int fd) -> esp_err_t {
-        sockaddr_in peer{};
+        sockaddr_storage peer{};
         socklen_t len = sizeof(peer);
-        if (getpeername(fd, reinterpret_cast<sockaddr *>(&peer), &len) != 0 ||
-            peer.sin_family != AF_INET || ntohl(peer.sin_addr.s_addr) != INADDR_LOOPBACK)
+        if (getpeername(fd, reinterpret_cast<sockaddr *>(&peer), &len) != 0)
             return ESP_FAIL;
-        return ESP_OK;
+        if (peer.ss_family == AF_INET) {
+            const auto *v4 = reinterpret_cast<const sockaddr_in *>(&peer);
+            return ntohl(v4->sin_addr.s_addr) == INADDR_LOOPBACK ? ESP_OK : ESP_FAIL;
+        }
+#if CONFIG_LWIP_IPV6
+        if (peer.ss_family == AF_INET6) {
+            const auto *v6 = reinterpret_cast<const sockaddr_in6 *>(&peer);
+            return ipv6_loopback(v6->sin6_addr.s6_addr) ? ESP_OK : ESP_FAIL;
+        }
+#endif
+        return ESP_FAIL;
     };
     esp_err_t err = httpd_start(&server, &cfg);
     if (err != ESP_OK) { ESP_LOGE("pulse_web", "HTTP start failed: %s", esp_err_to_name(err)); return; }
