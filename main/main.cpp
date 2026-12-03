@@ -18,6 +18,7 @@
 #include "okou_types.hpp"
 #include "storage.hpp"
 #include "ui.hpp"
+#include "web_server.hpp"
 
 #include <atomic>
 #include <cstdlib>
@@ -305,6 +306,7 @@ void status_and_button_task(void *) {
         if (++sec_acc >= 10) {
             sec_acc = 0;
             const auto st = okou::bsp::poll_system_status();
+            okou::web::update_system(st);
             if (okou::bsp::lvgl_lock(100)) {
                 if (g_ui) {
                     g_ui->update_system(st);
@@ -523,6 +525,7 @@ void okou_worker_task(void *) {
                 } else {
                     esphub_stats = {};
                 }
+                okou::web::update_data(result.subscriptions, esphub_stats, result.status == 200);
                 if (okou::bsp::lvgl_lock(250)) {
                     g_ui->update_esphub_stats(esphub_stats);
                     if (result.status == 200) {
@@ -535,6 +538,7 @@ void okou_worker_task(void *) {
                 }
                 next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + POLL_INTERVAL_SEC;
             } catch (const okou::HttpError &e) {
+                okou::web::sync_failed();
                 ESP_LOGW(TAG, "MCP list_subscriptions failed (HTTP %ld): %s", e.status, e.what());
                 if (e.status == 401) {
                     try {
@@ -553,6 +557,7 @@ void okou_worker_task(void *) {
                     next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + 20;
                 }
             } catch (const std::exception &e) {
+                okou::web::sync_failed();
                 ESP_LOGW(TAG, "MCP error: %s", e.what());
                 next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + 20;
             }
@@ -627,6 +632,8 @@ extern "C" void app_main(void) {
     // Turn on backlight cleanly after first LVGL frame is ready
     vTaskDelay(pdMS_TO_TICKS(60));
     okou::bsp::set_backlight(92);
+
+    okou::web::start();
 
     // 4. Start hardware status/button loop and Okou OAuth + MCP background worker
     xTaskCreatePinnedToCore(status_and_button_task, "sys_poll", 6144, nullptr, 3, nullptr, 0);
