@@ -144,7 +144,8 @@ std::string McpClient::format_countdown(std::int64_t target_epoch, std::int64_t 
     return buf;
 }
 
-Json McpClient::call_tool(const std::string &name, Json arguments, long &status) {
+Json McpClient::call_tool(const std::string &name, Json arguments, long &status, Error &err) {
+    err = {};
     constexpr char version[] = "2026-07-28";
     const auto id = uuid_v4();
     const Json meta = {{"io.modelcontextprotocol/protocolVersion", version},
@@ -164,6 +165,11 @@ Json McpClient::call_tool(const std::string &name, Json arguments, long &status)
                                   {"MCP-Protocol-Version", version},
                                   {"MCP-Method", "tools/call"},
                                   {"MCP-Name", name}});
+    if (!r.transport_ok()) {
+        err = r.to_error();
+        status = r.status;
+        return nullptr;
+    }
     if (r.status < 200 || r.status >= 300) {
         ESP_LOGW(TAG, "MCP HTTP status=%ld", r.status);
         status = r.status;
@@ -171,34 +177,49 @@ Json McpClient::call_tool(const std::string &name, Json arguments, long &status)
     }
 
     auto decode = [&](const Json &reply) -> Json {
-        if (!reply.is_object() || reply.value("jsonrpc", "") != "2.0" ||
-            reply.value("id", "") != id || !reply.contains("result")) {
-            throw std::runtime_error("Invalid MCP envelope");
+        if (reply.is_discarded() || !reply.is_object() ||
+            json_str(reply, "jsonrpc") != "2.0" || json_str(reply, "id") != id) {
+            err.message = "Invalid MCP envelope";
+            return nullptr;
         }
-        const auto &result = reply.at("result");
-        if (result.value("isError", false)) {
+        const auto res_it = reply.find("result");
+        if (res_it == reply.end() || !res_it->is_object()) {
+            err.message = "Invalid MCP envelope";
+            return nullptr;
+        }
+        const auto &result = *res_it;
+        if (json_bool(result, "isError", false)) {
             std::string code = "MCP_ERROR";
             if (result.contains("structuredContent") && result["structuredContent"].is_object()) {
                 const auto &sc = result["structuredContent"];
-                if (sc.contains("error") && sc["error"].is_object())
-                    code = safe_str(sc["error"], "code");
+                if (sc.contains("error") && sc["error"].is_object()) {
+                    const std::string parsed_code = safe_str(sc["error"], "code");
+                    if (!parsed_code.empty())
+                        code = parsed_code;
+                }
             }
             if (code == "UNAUTHORIZED" || code == "FORBIDDEN") {
                 status = code == "UNAUTHORIZED" ? 401 : 403;
                 return nullptr;
             }
-            throw HttpError(0, "MCP error: " + code);
+            err.message = "MCP error: " + code;
+            return nullptr;
         }
         if (result.contains("structuredContent") && result["structuredContent"].is_object())
-            return result.at("structuredContent");
+            return result["structuredContent"];
         // Fallback: parse content[0].text if structuredContent omitted
         if (result.contains("content") && result["content"].is_array() && !result["content"].empty()) {
             const auto &first = result["content"][0];
             if (first.is_object() && first.contains("text") && first["text"].is_string()) {
-                return Json::parse(first["text"].get<std::string>());
+                auto parsed = Json::parse(first["text"].get<std::string>(), nullptr, false);
+                if (!parsed.is_discarded())
+                    return parsed;
+                err.message = "Invalid MCP JSON content";
+                return nullptr;
             }
         }
-        throw std::runtime_error("MCP missing structuredContent");
+        err.message = "MCP missing structuredContent";
+        return nullptr;
     };
 
     const auto ct = r.headers.find("content-type");
@@ -209,25 +230,27 @@ Json McpClient::call_tool(const std::string &name, Json arguments, long &status)
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
             if (line.empty() && !data.empty()) {
-                auto msg = Json::parse(data);
-                if (msg.is_object() && msg.value("id", "") == id)
+                auto msg = Json::parse(data, nullptr, false);
+                if (!msg.is_discarded() && msg.is_object() && json_str(msg, "id") == id)
                     return decode(msg);
                 data.clear();
             } else if (line.rfind("data:", 0) == 0) {
                 data += line.substr(5) + "\n";
             }
         }
-        throw std::runtime_error("Incomplete MCP SSE stream");
+        err.message = "Incomplete MCP SSE stream";
+        return nullptr;
     }
 
-    return decode(Json::parse(r.body));
+    return decode(r.parse_json());
 }
 
 SubscriptionResult McpClient::list_subscriptions() {
     SubscriptionResult result;
-    auto data = call_tool("list_subscriptions", Json::object(), result.status);
+    auto data = call_tool("list_subscriptions", Json::object(), result.status, result.error);
     auto &out = result.subscriptions;
-    if (!data.contains("subscriptions") || !data["subscriptions"].is_array())
+    if (!result.error.ok() || result.status != 200 || !data.is_object() ||
+        !data.contains("subscriptions") || !data["subscriptions"].is_array())
         return result;
 
     for (const auto &item : data["subscriptions"]) {
@@ -243,7 +266,7 @@ SubscriptionResult McpClient::list_subscriptions() {
             s.active = item["isActive"].get<bool>();
         else if (item.contains("active") && item["active"].is_boolean())
             s.active = item["active"].get<bool>();
-        s.needs_reconnect = item.value("needsReconnect", false);
+        s.needs_reconnect = json_bool(item, "needsReconnect", false);
         s.email = safe_str(item, "accountEmail");
         if (s.email.empty())
             s.email = safe_str(item, "email");

@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <map>
 #include <nlohmann/json.hpp>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,7 +18,7 @@
 #endif
 
 #ifndef OKOU_APP_VERSION_STR
-#define OKOU_APP_VERSION_STR "0.1.15"
+#define OKOU_APP_VERSION_STR "0.1.16"
 #endif
 
 namespace okou {
@@ -49,29 +48,75 @@ struct EspHubStats {
     int total_things = 0;
 };
 
+struct Error {
+    long status = 0;
+    bool uncertain = false;
+    int transport_err = 0;
+    std::string message;
+    std::string oauth_error = "none";
+    std::string oauth_desc;
+
+    bool ok() const {
+        return message.empty();
+    }
+
+    bool is_transport() const {
+        return !ok() && status == 0 && transport_err != 0;
+    }
+};
+
 struct HttpResponse {
     long status = 0;
     std::string body;
     std::map<std::string, std::string> headers;
+    int transport_err = 0;
+    bool uncertain = false;
+    std::string error;
 
-    Json json() const {
-        return Json::parse(body);
+    bool transport_ok() const {
+        return error.empty() && transport_err == 0;
+    }
+
+    Error to_error() const {
+        Error e;
+        e.status = status;
+        e.uncertain = uncertain;
+        e.transport_err = transport_err;
+        e.message = error;
+        return e;
+    }
+
+    Json parse_json() const {
+        return Json::parse(body, nullptr, false);
     }
 };
 
-class HttpError : public std::runtime_error {
-  public:
-    long status;
-    bool uncertain;
-    int transport_err;
-    std::string oauth_error;
-    std::string oauth_desc;
+inline std::string json_str(const Json &j, const char *key, std::string_view fallback = {}) {
+    if (!j.is_object())
+        return std::string(fallback);
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_string())
+        return std::string(fallback);
+    return it->get<std::string>();
+}
 
-    HttpError(long status_code, std::string message, bool is_uncertain = false, int err = 0,
-              std::string_view oauth_err = "none", std::string_view desc = "")
-        : std::runtime_error(std::move(message)), status(status_code), uncertain(is_uncertain),
-          transport_err(err), oauth_error(oauth_err), oauth_desc(desc) {}
-};
+inline bool json_bool(const Json &j, const char *key, bool fallback = false) {
+    if (!j.is_object())
+        return fallback;
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_boolean())
+        return fallback;
+    return it->get<bool>();
+}
+
+inline int json_int(const Json &j, const char *key, int fallback = 0) {
+    if (!j.is_object())
+        return fallback;
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number_integer())
+        return fallback;
+    return it->get<int>();
+}
 
 struct Tokens {
     std::string access_token;

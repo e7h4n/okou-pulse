@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <mutex>
-#include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -68,12 +67,8 @@ Json read_json(const std::string &path) {
     ::close(fd);
     if (n < 0 || raw.empty())
         return Json::object();
-    try {
-        auto j = Json::parse(raw);
-        return j.is_object() ? j : Json::object();
-    } catch (...) {
-        return Json::object();
-    }
+    auto j = Json::parse(raw, nullptr, false);
+    return (!j.is_discarded() && j.is_object()) ? j : Json::object();
 }
 
 void write_json_atomic(const std::string &path, const Json &value) {
@@ -81,23 +76,26 @@ void write_json_atomic(const std::string &path, const Json &value) {
     const std::string tmp = path + ".tmp";
     const std::string data = value.dump();
     int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0)
-        throw std::runtime_error("Cannot open temporary file");
+    if (fd < 0) {
+        ESP_LOGW(TAG, "Cannot open temporary file %s (errno=%d)", tmp.c_str(), errno);
+        return;
+    }
     std::size_t pos = 0;
     while (pos < data.size()) {
         const ssize_t n = ::write(fd, data.data() + pos, data.size() - pos);
         if (n <= 0) {
+            ESP_LOGW(TAG, "Write failed for %s (errno=%d)", tmp.c_str(), errno);
             ::close(fd);
             ::unlink(tmp.c_str());
-            throw std::runtime_error("Write failed");
+            return;
         }
         pos += static_cast<std::size_t>(n);
     }
     ::fsync(fd);
     ::close(fd);
     if (::rename(tmp.c_str(), path.c_str()) != 0) {
+        ESP_LOGW(TAG, "Atomic rename failed for %s (errno=%d)", path.c_str(), errno);
         ::unlink(tmp.c_str());
-        throw std::runtime_error("Atomic rename failed");
     }
 }
 
@@ -108,7 +106,7 @@ void remove_file(const std::string &path) {
 
 void load_config_overrides(Config &cfg) {
     auto j = read_json(cfg.data_dir + "/config.json");
-    const bool migrated = j.value("desk_display_config", false);
+    const bool migrated = json_bool(j, "desk_display_config", false);
     if (migrated && j.contains("oauth_client_id") && j["oauth_client_id"].is_string())
         cfg.oauth_client_id = j["oauth_client_id"].get<std::string>();
     if (j.contains("flip_180") && j["flip_180"].is_boolean())
@@ -131,19 +129,15 @@ void load_config_overrides(Config &cfg) {
 }
 
 void save_config_overrides(const Config &cfg) {
-    try {
-        write_json_atomic(cfg.data_dir + "/config.json",
-                          {{"desk_display_config", true},
-                           {"oauth_client_id", cfg.oauth_client_id},
-                           {"oauth_scope", cfg.oauth_scope},
-                           {"flip_180", cfg.flip_180},
-                           {"dual_ring", cfg.dual_ring},
-                           {"esphub_stats_url", cfg.esphub_stats_url},
-                           {"esphub_cf_client_id", cfg.esphub_cf_client_id},
-                           {"esphub_cf_client_secret", cfg.esphub_cf_client_secret}});
-    } catch (const std::exception &e) {
-        ESP_LOGW(TAG, "Save config failed: %s", e.what());
-    }
+    write_json_atomic(cfg.data_dir + "/config.json",
+                      {{"desk_display_config", true},
+                       {"oauth_client_id", cfg.oauth_client_id},
+                       {"oauth_scope", cfg.oauth_scope},
+                       {"flip_180", cfg.flip_180},
+                       {"dual_ring", cfg.dual_ring},
+                       {"esphub_stats_url", cfg.esphub_stats_url},
+                       {"esphub_cf_client_id", cfg.esphub_cf_client_id},
+                       {"esphub_cf_client_secret", cfg.esphub_cf_client_secret}});
 }
 
 } // namespace okou::storage

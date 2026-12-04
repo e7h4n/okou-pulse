@@ -11,16 +11,16 @@ class OAuth {
     OAuth(Config config, Http &http);
 
     void set_config(Config config);
-    void discover();
-    DeviceCode begin();
-    PollResult poll(const DeviceCode &code);
-    Tokens refresh(const Tokens &previous);
+    bool discover(Error &err);
+    bool begin(DeviceCode &out, Error &err);
+    bool poll(const DeviceCode &code, PollResult &out, Error &err);
+    bool refresh(const Tokens &previous, Tokens &out, Error &err);
     Tokens load() const;
     void save(const Tokens &tokens) const;
     void logout(const Tokens &tokens);
 
   private:
-    Tokens parse_tokens(const Json &body, const Tokens &previous = {}) const;
+    bool parse_tokens(const Json &body, Tokens &out, Error &err, const Tokens &previous = {}) const;
 
     Config config_;
     Http &http_;

@@ -11,6 +11,7 @@ namespace okou {
 struct SubscriptionResult {
     std::vector<SubscriptionInfo> subscriptions;
     long status = 200;
+    Error error;
 };
 
 class McpClient {
@@ -25,7 +26,7 @@ class McpClient {
     static std::string format_countdown(std::int64_t target_epoch, std::int64_t now_epoch);
 
   private:
-    Json call_tool(const std::string &name, Json arguments, long &status);
+    Json call_tool(const std::string &name, Json arguments, long &status, Error &err);
 
     Config config_;
     Http &http_;

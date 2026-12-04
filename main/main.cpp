@@ -239,12 +239,12 @@ void status_and_button_task(void *) {
 
         // Poll EspHub JSON messages (devices_send)
         if (char *msg = eh_message_receive()) {
-            try {
-                auto j = okou::Json::parse(msg);
+            auto j = okou::Json::parse(msg, nullptr, false);
+            if (!j.is_discarded() && j.is_object()) {
                 const auto &payload = j.contains("payload") && j["payload"].is_object()
                                           ? j["payload"]
                                           : j;
-                const std::string cmd = payload.value("cmd", "");
+                const std::string cmd = okou::json_str(payload, "cmd");
                 if (cmd == "power_status") {
                     ESP_LOGI(TAG, "PWR monitor GPIO16 active-low armed=%d off_requested=%d uptime_s=%lld",
                              armed, power_off_requested, static_cast<long long>(now_us / 1000000));
@@ -268,13 +268,13 @@ void status_and_button_task(void *) {
                     g_want_config_reload.store(true);
                     g_want_reauth.store(true);
                 } else if (cmd == "set_esphub_stats") {
-                    const std::string url = payload.value("url", "");
+                    const std::string url = okou::json_str(payload, "url");
                     if (url.rfind("https://", 0) == 0) {
                         {
                             std::lock_guard<std::mutex> lk(g_state_mtx);
                             g_cfg.esphub_stats_url = url;
-                            g_cfg.esphub_cf_client_id = payload.value("client_id", "");
-                            g_cfg.esphub_cf_client_secret = payload.value("client_secret", "");
+                            g_cfg.esphub_cf_client_id = okou::json_str(payload, "client_id");
+                            g_cfg.esphub_cf_client_secret = okou::json_str(payload, "client_secret");
                             okou::storage::save_config_overrides(g_cfg);
                         }
                         g_want_config_reload.store(true);
@@ -295,7 +295,6 @@ void status_and_button_task(void *) {
                     g_want_refresh.store(true);
                     ESP_LOGI(TAG, "Cleared EspHub stats config");
                 }
-            } catch (...) {
             }
             std::free(msg);
         }
@@ -332,30 +331,29 @@ okou::EspHubStats fetch_esphub_stats(okou::Http &http, const okou::Config &cfg,
         return st;
     }
 
-    try {
-        std::map<std::string, std::string> headers = {{"Accept", "application/json"}};
-        if (!cfg.esphub_cf_client_id.empty())
-            headers["CF-Access-Client-Id"] = cfg.esphub_cf_client_id;
-        if (!cfg.esphub_cf_client_secret.empty())
-            headers["CF-Access-Client-Secret"] = cfg.esphub_cf_client_secret;
+    std::map<std::string, std::string> headers = {{"Accept", "application/json"}};
+    if (!cfg.esphub_cf_client_id.empty())
+        headers["CF-Access-Client-Id"] = cfg.esphub_cf_client_id;
+    if (!cfg.esphub_cf_client_secret.empty())
+        headers["CF-Access-Client-Secret"] = cfg.esphub_cf_client_secret;
 
-        const auto r = http.request("GET", cfg.esphub_stats_url, {}, {}, headers, 8192);
-        if (r.status == 200) {
-            auto j = r.json();
-            if (j.is_object() && j.contains("onlineCount") && j["onlineCount"].is_number_integer()) {
-                st.online_count = j["onlineCount"].get<int>();
-                st.total_things = j.value("totalThings", st.online_count);
-                st.loaded = true;
-                st.error = false;
-                ESP_LOGI(TAG, "EspHub online stats: %d / %d", st.online_count, st.total_things);
-                return st;
-            }
-            ESP_LOGW(TAG, "EspHub stats JSON missing onlineCount");
-        } else {
-            ESP_LOGW(TAG, "EspHub stats HTTP status=%ld", r.status);
+    const auto r = http.request("GET", cfg.esphub_stats_url, {}, {}, headers, 8192);
+    if (!r.transport_ok()) {
+        ESP_LOGW(TAG, "EspHub stats fetch error: %s", r.error.c_str());
+    } else if (r.status == 200) {
+        auto j = r.parse_json();
+        if (!j.is_discarded() && j.is_object() && j.contains("onlineCount") &&
+            j["onlineCount"].is_number_integer()) {
+            st.online_count = j["onlineCount"].get<int>();
+            st.total_things = okou::json_int(j, "totalThings", st.online_count);
+            st.loaded = true;
+            st.error = false;
+            ESP_LOGI(TAG, "EspHub online stats: %d / %d", st.online_count, st.total_things);
+            return st;
         }
-    } catch (const std::exception &e) {
-        ESP_LOGW(TAG, "EspHub stats fetch error: %s", e.what());
+        ESP_LOGW(TAG, "EspHub stats JSON missing onlineCount");
+    } else {
+        ESP_LOGW(TAG, "EspHub stats HTTP status=%ld", r.status);
     }
 
     st.error = true;
@@ -385,6 +383,8 @@ void okou_worker_task(void *) {
     ESP_LOGI(TAG, "Wi-Fi online; entering Okou auth & MCP loop");
 
     int64_t next_fetch_mono_s = 0;
+    bool has_loaded_once = false;
+    int consecutive_sync_errors = 0;
 
     for (;;) {
         if (g_want_config_reload.exchange(false)) {
@@ -409,6 +409,8 @@ void okou_worker_task(void *) {
             oauth.logout(tokens);
             tokens = {};
             mcp.set_tokens(tokens);
+            has_loaded_once = false;
+            consecutive_sync_errors = 0;
             next_fetch_mono_s = 0;
         }
 
@@ -420,83 +422,93 @@ void okou_worker_task(void *) {
 
         // Phase 1: Ensure we have valid OAuth tokens (RFC 8628 Device Code flow)
         if (!tokens.valid()) {
-            try {
-                if (okou::bsp::lvgl_lock(200)) {
-                    g_ui->show_booting("REQUESTING DEVICE CODE...");
-                    okou::bsp::lvgl_unlock();
-                }
-
-                const auto code = oauth.begin();
-                ESP_LOGI(TAG, "Device Code ready");
-
-                int poll_interval = std::max(3, code.interval);
-                const int64_t deadline_s = code.issued_mono_s + code.expires_in;
-
-                while (!g_want_reauth.load() && !g_want_config_reload.load()) {
-                    const int64_t now_s = esp_timer_get_time() / 1000000LL;
-                    const int rem = static_cast<int>(deadline_s - now_s);
-                    if (rem <= 0) {
-                        ESP_LOGW(TAG, "Device code expired; requesting new code");
-                        break;
-                    }
-
-                    if (okou::bsp::lvgl_lock(200)) {
-                        g_ui->show_login(code, rem);
-                        okou::bsp::lvgl_unlock();
-                    }
-
-                    // Sleep in 1s chunks so countdown ticks smoothly and UI buttons react fast
-                    for (int s = 0; s < poll_interval; ++s) {
-                        vTaskDelay(pdMS_TO_TICKS(1000));
-                        if (g_want_reauth.load() || g_want_config_reload.load())
-                            break;
-                        const int r2 = static_cast<int>(deadline_s - (esp_timer_get_time() / 1000000LL));
-                        if (r2 > 0 && okou::bsp::lvgl_lock(100)) {
-                            g_ui->show_login(code, r2);
-                            okou::bsp::lvgl_unlock();
-                        }
-                    }
-                    if (g_want_reauth.load() || g_want_config_reload.load())
-                        break;
-
-                    const auto res = oauth.poll(code);
-                    if (res.state == okou::PollState::authorized) {
-                        tokens = res.tokens;
-                        oauth.save(tokens);
-                        mcp.set_tokens(tokens);
-                        ESP_LOGI(TAG, "Device authorization completed");
-                        next_fetch_mono_s = 0;
-                        break;
-                    } else if (res.state == okou::PollState::slow_down) {
-                        poll_interval = std::min(30, poll_interval + 5);
-                    } else if (res.state == okou::PollState::denied ||
-                               res.state == okou::PollState::expired) {
-                        ESP_LOGW(TAG, "Device code denied or expired");
-                        break;
-                    }
-                }
-            } catch (const okou::HttpError &e) {
-                ESP_LOGE(TAG, "Device auth HTTP %ld: %s (%s)", e.status, e.oauth_error.c_str(),
-                         e.oauth_desc.c_str());
-                std::string detail = !e.oauth_desc.empty()
-                                         ? e.oauth_desc
-                                         : (std::string("HTTP ") + std::to_string(e.status) + " · " + e.what());
+            auto show_auth_error = [](const okou::Error &e) {
+                ESP_LOGE(TAG, "Device auth error (HTTP %ld, %s): %s (%s)", e.status,
+                         e.oauth_error.c_str(), e.message.c_str(), e.oauth_desc.c_str());
+                std::string detail =
+                    !e.oauth_desc.empty()
+                        ? e.oauth_desc
+                        : (e.status > 0
+                               ? (std::string("HTTP ") + std::to_string(e.status) + " · " + e.message)
+                               : e.message);
                 if (okou::bsp::lvgl_lock(200)) {
                     g_ui->show_error(e.oauth_error != "none" ? ("OAUTH: " + e.oauth_error)
                                                              : "AUTH ERROR",
                                      detail);
                     okou::bsp::lvgl_unlock();
                 }
-                for (int i = 0; i < 15 && !g_want_reauth.load() && !g_want_config_reload.load(); ++i)
+                const int wait_s = e.status > 0 ? 15 : 10;
+                for (int i = 0; i < wait_s && !g_want_reauth.load() && !g_want_config_reload.load(); ++i)
                     vTaskDelay(pdMS_TO_TICKS(1000));
-            } catch (const std::exception &e) {
-                ESP_LOGE(TAG, "Device auth error: %s", e.what());
+            };
+
+            if (okou::bsp::lvgl_lock(200)) {
+                g_ui->show_booting("REQUESTING DEVICE CODE...");
+                okou::bsp::lvgl_unlock();
+            }
+
+            okou::DeviceCode code;
+            okou::Error auth_err;
+            if (!oauth.begin(code, auth_err)) {
+                show_auth_error(auth_err);
+                continue;
+            }
+            ESP_LOGI(TAG, "Device Code ready");
+
+            int poll_interval = std::max(3, code.interval);
+            const int64_t deadline_s = code.issued_mono_s + code.expires_in;
+
+            while (!g_want_reauth.load() && !g_want_config_reload.load()) {
+                const int64_t now_s = esp_timer_get_time() / 1000000LL;
+                const int rem = static_cast<int>(deadline_s - now_s);
+                if (rem <= 0) {
+                    ESP_LOGW(TAG, "Device code expired; requesting new code");
+                    break;
+                }
+
                 if (okou::bsp::lvgl_lock(200)) {
-                    g_ui->show_error("AUTH ERROR", e.what());
+                    g_ui->show_login(code, rem);
                     okou::bsp::lvgl_unlock();
                 }
-                for (int i = 0; i < 10 && !g_want_reauth.load() && !g_want_config_reload.load(); ++i)
+
+                // Sleep in 1s chunks so countdown ticks smoothly and UI buttons react fast
+                for (int s = 0; s < poll_interval; ++s) {
                     vTaskDelay(pdMS_TO_TICKS(1000));
+                    if (g_want_reauth.load() || g_want_config_reload.load())
+                        break;
+                    const int r2 = static_cast<int>(deadline_s - (esp_timer_get_time() / 1000000LL));
+                    if (r2 > 0 && okou::bsp::lvgl_lock(100)) {
+                        g_ui->show_login(code, r2);
+                        okou::bsp::lvgl_unlock();
+                    }
+                }
+                if (g_want_reauth.load() || g_want_config_reload.load())
+                    break;
+
+                okou::PollResult res;
+                if (!oauth.poll(code, res, auth_err)) {
+                    if (auth_err.is_transport()) {
+                        ESP_LOGW(TAG, "Device poll transient network error: %s",
+                                 auth_err.message.c_str());
+                        continue;
+                    }
+                    show_auth_error(auth_err);
+                    break;
+                }
+                if (res.state == okou::PollState::authorized) {
+                    tokens = res.tokens;
+                    oauth.save(tokens);
+                    mcp.set_tokens(tokens);
+                    ESP_LOGI(TAG, "Device authorization completed");
+                    next_fetch_mono_s = 0;
+                    break;
+                } else if (res.state == okou::PollState::slow_down) {
+                    poll_interval = std::min(30, poll_interval + 5);
+                } else if (res.state == okou::PollState::denied ||
+                           res.state == okou::PollState::expired) {
+                    ESP_LOGW(TAG, "Device code denied or expired");
+                    break;
+                }
             }
             continue;
         }
@@ -504,15 +516,24 @@ void okou_worker_task(void *) {
         // Phase 2: Refresh token proactively if expiring within 90 seconds
         const std::int64_t wall_now = static_cast<std::int64_t>(std::time(nullptr));
         if (wall_now > 1700000000LL && tokens.expires_at > 0 && wall_now + 90 >= tokens.expires_at) {
-            try {
-                ESP_LOGI(TAG, "Proactively refreshing access token");
-                tokens = oauth.refresh(tokens);
+            ESP_LOGI(TAG, "Proactively refreshing access token");
+            okou::Tokens refreshed;
+            okou::Error refresh_err;
+            if (oauth.refresh(tokens, refreshed, refresh_err)) {
+                tokens = std::move(refreshed);
                 oauth.save(tokens);
                 mcp.set_tokens(tokens);
-            } catch (const std::exception &e) {
-                ESP_LOGW(TAG, "Token refresh failed: %s", e.what());
+            } else if (refresh_err.is_transport()) {
+                ESP_LOGW(TAG, "Proactive token refresh transient error: %s",
+                         refresh_err.message.c_str());
+                vTaskDelay(pdMS_TO_TICKS(5000));
+                continue;
+            } else {
+                ESP_LOGW(TAG, "Token refresh failed (HTTP %ld): %s", refresh_err.status,
+                         refresh_err.message.c_str());
                 okou::web::clear_subscriptions();
                 tokens = {};
+                has_loaded_once = false;
                 continue;
             }
         }
@@ -520,49 +541,65 @@ void okou_worker_task(void *) {
         // Phase 3: Poll Okou MCP `list_subscriptions` + optional EspHub online stats
         const int64_t mono_s = esp_timer_get_time() / 1000000LL;
         if (g_want_refresh.exchange(false) || mono_s >= next_fetch_mono_s) {
-            try {
-                auto result = mcp.list_subscriptions();
+            auto result = mcp.list_subscriptions();
+            if (!result.error.ok()) {
+                okou::web::sync_failed();
+                ++consecutive_sync_errors;
+                ESP_LOGW(TAG, "MCP list_subscriptions failed (HTTP %ld, err=%d, streak=%d): %s",
+                         result.error.status, result.error.transport_err, consecutive_sync_errors,
+                         result.error.message.c_str());
+                if ((!has_loaded_once || consecutive_sync_errors >= 5) && okou::bsp::lvgl_lock(200)) {
+                    g_ui->show_error("MCP SYNC ERROR", result.error.message);
+                    okou::bsp::lvgl_unlock();
+                }
+                next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + 20;
+            } else if (result.status == 401) {
+                okou::web::sync_failed();
+                ESP_LOGW(TAG, "MCP returned HTTP 401; attempting token refresh");
+                okou::Tokens refreshed;
+                okou::Error refresh_err;
+                if (oauth.refresh(tokens, refreshed, refresh_err)) {
+                    tokens = std::move(refreshed);
+                    oauth.save(tokens);
+                    mcp.set_tokens(tokens);
+                    next_fetch_mono_s = 0;
+                } else if (refresh_err.is_transport()) {
+                    ESP_LOGW(TAG, "401 token refresh transient error: %s",
+                             refresh_err.message.c_str());
+                    next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + 20;
+                } else {
+                    okou::web::clear_subscriptions();
+                    tokens = {};
+                    has_loaded_once = false;
+                }
+            } else {
                 if (!local_cfg.esphub_stats_url.empty()) {
                     esphub_stats = fetch_esphub_stats(http, local_cfg, esphub_stats);
                 } else {
                     esphub_stats = {};
                 }
                 okou::web::update_data(result.subscriptions, esphub_stats, result.status == 200);
-                if (okou::bsp::lvgl_lock(250)) {
-                    g_ui->update_esphub_stats(esphub_stats);
-                    if (result.status == 200) {
+                if (result.status == 200) {
+                    has_loaded_once = true;
+                    consecutive_sync_errors = 0;
+                    if (okou::bsp::lvgl_lock(250)) {
+                        g_ui->update_esphub_stats(esphub_stats);
                         g_ui->show_subscriptions(result.subscriptions);
-                    } else {
-                        const auto detail = "MCP returned HTTP " + std::to_string(result.status);
-                        g_ui->show_error("SUBSCRIPTION SYNC FAILED", detail);
+                        okou::bsp::lvgl_unlock();
                     }
-                    okou::bsp::lvgl_unlock();
-                }
-                next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + POLL_INTERVAL_SEC;
-            } catch (const okou::HttpError &e) {
-                okou::web::sync_failed();
-                ESP_LOGW(TAG, "MCP list_subscriptions failed (HTTP %ld): %s", e.status, e.what());
-                if (e.status == 401) {
-                    try {
-                        tokens = oauth.refresh(tokens);
-                        oauth.save(tokens);
-                        mcp.set_tokens(tokens);
-                        next_fetch_mono_s = 0;
-                    } catch (...) {
-                        okou::web::clear_subscriptions();
-                        tokens = {};
-                    }
+                    next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + POLL_INTERVAL_SEC;
                 } else {
-                    if (okou::bsp::lvgl_lock(200)) {
-                        g_ui->show_error("MCP SYNC ERROR", e.what());
+                    ++consecutive_sync_errors;
+                    if (okou::bsp::lvgl_lock(250)) {
+                        g_ui->update_esphub_stats(esphub_stats);
+                        if (!has_loaded_once || consecutive_sync_errors >= 3) {
+                            const auto detail = "MCP returned HTTP " + std::to_string(result.status);
+                            g_ui->show_error("SUBSCRIPTION SYNC FAILED", detail);
+                        }
                         okou::bsp::lvgl_unlock();
                     }
                     next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + 20;
                 }
-            } catch (const std::exception &e) {
-                okou::web::sync_failed();
-                ESP_LOGW(TAG, "MCP error: %s", e.what());
-                next_fetch_mono_s = (esp_timer_get_time() / 1000000LL) + 20;
             }
         }
 
