@@ -22,8 +22,10 @@ public:
             samples_ = 0;
         }
         if (samples_ < 4) ++samples_;
-        if (samples_ < 4 || flipped_ == (direction < 0)) return false;
-        flipped_ = direction < 0;
+        // The 3.49B V2 panel needs a half-turn for positive acceleration.
+        const bool flip = direction > 0;
+        if (samples_ < 4 || flipped_ == flip) return false;
+        flipped_ = flip;
         return true;
     }
     void interrupt() { samples_ = 0; }

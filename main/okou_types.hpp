@@ -18,7 +18,7 @@
 #endif
 
 #ifndef OKOU_APP_VERSION_STR
-#define OKOU_APP_VERSION_STR "0.1.16"
+#define OKOU_APP_VERSION_STR "0.1.17"
 #endif
 
 namespace okou {
